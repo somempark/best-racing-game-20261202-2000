@@ -1,72 +1,55 @@
-// Keyboard and pointer input. Held keys give throttle and steering; one-shot presses
-// (start, restart, pause, mute) are queued as bit flags and taken once by the loop,
-// so a press between two frames is never lost and never counted twice.
+// Keyboard input: arrows + WASD, Space (drift), Shift (boost), P/Esc (pause),
+// Enter (confirm / start). Written fresh in this session.
+export class Input {
+  constructor() {
+    this.keys = new Set();
+    this.pressed = new Set(); // edge-triggered, consumed once per frame
+    this.onKeyDown = (e) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+      if (!this.keys.has(e.key)) this.pressed.add(e.key);
+      this.keys.add(e.key);
+    };
+    this.onKeyUp = (e) => this.keys.delete(e.key);
+    this.onBlur = () => { this.keys.clear(); };
+  }
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
-export const ACTION_MUTE = 4;
-export const ACTION_RESTART = 8;
+  attach() {
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
+  }
 
-const UP = new Set(['ArrowUp', 'KeyW']);
-const DOWN = new Set(['ArrowDown', 'KeyS']);
-const LEFT = new Set(['ArrowLeft', 'KeyA']);
-const RIGHT = new Set(['ArrowRight', 'KeyD']);
-const CONFIRM = new Set(['Space', 'Enter']);
-const PAUSE = new Set(['KeyP', 'Escape']);
-const RESTART = new Set(['KeyR']);
-const MUTE = new Set(['KeyM']);
+  detach() {
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onBlur);
+  }
 
-export function createInput(target) {
-  let up = false;
-  let down = false;
-  let left = false;
-  let right = false;
-  let actions = 0;
+  down(...names) {
+    return names.some((n) => this.keys.has(n));
+  }
 
-  window.addEventListener('keydown', (event) => {
-    if (UP.has(event.code)) up = true;
-    else if (DOWN.has(event.code)) down = true;
-    else if (LEFT.has(event.code)) left = true;
-    else if (RIGHT.has(event.code)) right = true;
-    else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else if (RESTART.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_RESTART;
-    } else if (MUTE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_MUTE;
-    } else return;
-    event.preventDefault();
-  });
-  window.addEventListener('keyup', (event) => {
-    if (UP.has(event.code)) up = false;
-    else if (DOWN.has(event.code)) down = false;
-    else if (LEFT.has(event.code)) left = false;
-    else if (RIGHT.has(event.code)) right = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go of everything on blur.
-  window.addEventListener('blur', () => {
-    up = false; down = false; left = false; right = false;
-  });
-  target.addEventListener('pointerdown', () => {
-    actions |= ACTION_CONFIRM;
-  });
+  // True once for the frame the key went down.
+  hit(...names) {
+    return names.some((n) => this.pressed.has(n));
+  }
 
-  return {
-    /** -1 for left, 1 for right, 0 for neither or both. */
-    steer() {
-      return (right ? 1 : 0) - (left ? 1 : 0);
-    },
-    /** 1 for throttle, -1 for brake/reverse, 0 for neither. */
-    throttle() {
-      return (up ? 1 : 0) - (down ? 1 : 0);
-    },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
-    },
-  };
+  endFrame() {
+    this.pressed.clear();
+  }
+
+  // Driving state: { steer (-1..1), throttle (0..1), brake (0..1), drift, boost }
+  drive() {
+    const left = this.down('ArrowLeft', 'a', 'A');
+    const right = this.down('ArrowRight', 'd', 'D');
+    const up = this.down('ArrowUp', 'w', 'W');
+    const downKey = this.down('ArrowDown', 's', 'S');
+    return {
+      steer: (left ? -1 : 0) + (right ? 1 : 0),
+      throttle: up ? 1 : 0,
+      brake: downKey ? 1 : 0,
+      drift: this.down(' '),
+      boost: this.down('Shift'),
+    };
+  }
 }

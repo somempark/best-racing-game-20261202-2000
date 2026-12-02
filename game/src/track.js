@@ -1,91 +1,82 @@
-// The circuit: a closed Catmull-Rom spline through the control points, cut into
-// evenly spaced samples. Everything about position on track — progress, distance
-// from the centreline, corner sharpness — is answered from the samples.
-
-import { TRACK_HALF_WIDTH, TRACK_POINTS, TRACK_SAMPLES } from './config.js';
+// Closed Catmull-Rom spline track: samples, tangents, normals, pads, slicks,
+// nearest-sample lookup and lap checkpoint logic. Written fresh in this session.
+import { TRACK_POINTS, TRACK } from './config.js';
 
 function catmullRom(p0, p1, p2, p3, t) {
-  const t2 = t * t;
-  const t3 = t2 * t;
-  return [
-    0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
-    0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
-  ];
+  const t2 = t * t, t3 = t2 * t;
+  const x = 0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
+  const y = 0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+  return [x, y];
 }
 
-export function createTrack() {
-  const n = TRACK_POINTS.length;
-  const raw = [];
-  const perSeg = Math.ceil(TRACK_SAMPLES / n);
-  for (let i = 0; i < n; i += 1) {
-    const p0 = TRACK_POINTS[(i - 1 + n) % n];
-    const p1 = TRACK_POINTS[i];
-    const p2 = TRACK_POINTS[(i + 1) % n];
-    const p3 = TRACK_POINTS[(i + 2) % n];
-    for (let j = 0; j < perSeg; j += 1) raw.push(catmullRom(p0, p1, p2, p3, j / perSeg));
-  }
-  // Resample to exactly TRACK_SAMPLES evenly spaced points.
-  const pts = [];
-  let total = 0;
-  const segLen = [];
-  for (let i = 0; i < raw.length; i += 1) {
-    const a = raw[i];
-    const b = raw[(i + 1) % raw.length];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    segLen.push(len);
-    total += len;
-  }
-  const stepLen = total / TRACK_SAMPLES;
-  let acc = 0;
-  let seg = 0;
-  let segStart = 0;
-  for (let i = 0; i < TRACK_SAMPLES; i += 1) {
-    const target = i * stepLen;
-    while (acc + segLen[seg] < target) {
-      acc += segLen[seg];
-      seg = (seg + 1) % raw.length;
-      segStart = acc;
+export class Track {
+  constructor() {
+    const pts = TRACK_POINTS;
+    const n = pts.length;
+    const per = TRACK.samplesPerSegment;
+    this.points = [];
+    this.tangents = [];
+    this.normals = [];
+    for (let i = 0; i < n; i++) {
+      const p0 = pts[(i - 1 + n) % n];
+      const p1 = pts[i];
+      const p2 = pts[(i + 1) % n];
+      const p3 = pts[(i + 2) % n];
+      for (let s = 0; s < per; s++) {
+        this.points.push(catmullRom(p0, p1, p2, p3, s / per));
+      }
     }
-    const a = raw[seg];
-    const b = raw[(seg + 1) % raw.length];
-    const f = segLen[seg] === 0 ? 0 : (target - segStart) / segLen[seg];
-    pts.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+    this.count = this.points.length;
+    // Tangent + normal per sample.
+    for (let i = 0; i < this.count; i++) {
+      const a = this.points[(i - 1 + this.count) % this.count];
+      const b = this.points[(i + 1) % this.count];
+      let tx = b[0] - a[0], ty = b[1] - a[1];
+      const len = Math.hypot(tx, ty) || 1;
+      tx /= len; ty /= len;
+      this.tangents.push([tx, ty]);
+      this.normals.push([-ty, tx]);
+    }
+    // Cumulative length, for speed-independent progress.
+    this.cum = [0];
+    for (let i = 1; i <= this.count; i++) {
+      const a = this.points[i - 1];
+      const b = this.points[i % this.count];
+      this.cum.push(this.cum[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+    }
+    this.length = this.cum[this.count];
+    // Boost pads + oil slicks as { index, x, y, angle }.
+    this.boostPads = TRACK.boostPads.map((f) => this.featureAt(f));
+    this.oilSlicks = TRACK.oilSlicks.map((f) => this.featureAt(f));
+    // Checkpoint sample indices (sectors a car must pass in order).
+    this.checkpoints = [];
+    for (let c = 0; c < TRACK.checkpoints; c++) {
+      this.checkpoints.push(Math.floor((c * this.count) / TRACK.checkpoints));
+    }
   }
-  // Heading of each sample, and how sharply the road turns there (radians per sample).
-  const heading = [];
-  const curve = [];
-  for (let i = 0; i < TRACK_SAMPLES; i += 1) {
-    const a = pts[i];
-    const b = pts[(i + 1) % TRACK_SAMPLES];
-    heading.push(Math.atan2(b[1] - a[1], b[0] - a[0]));
-  }
-  for (let i = 0; i < TRACK_SAMPLES; i += 1) {
-    let d = heading[(i + 4) % TRACK_SAMPLES] - heading[(i - 4 + TRACK_SAMPLES) % TRACK_SAMPLES];
-    while (d > Math.PI) d -= Math.PI * 2;
-    while (d < -Math.PI) d += Math.PI * 2;
-    curve.push(Math.abs(d));
-  }
-  const length = total;
 
-  function at(index) {
-    return pts[((index % TRACK_SAMPLES) + TRACK_SAMPLES) % TRACK_SAMPLES];
+  featureAt(frac) {
+    const idx = Math.floor(frac * this.count) % this.count;
+    const p = this.points[idx];
+    const t = this.tangents[idx];
+    return { index: idx, x: p[0], y: p[1], angle: Math.atan2(t[1], t[0]) };
   }
 
-  /** Index of the sample nearest (x, y), searching around `hint` first (fast when cars move little per step). */
-  function nearest(x, y, hint) {
-    let best = hint;
-    let bestD = Infinity;
-    const window = 24;
-    for (let k = -window; k <= window; k += 1) {
-      const i = ((hint + k) % TRACK_SAMPLES + TRACK_SAMPLES) % TRACK_SAMPLES;
-      const p = pts[i];
+  // Nearest sample index to (x, y), searching locally around `hint` first.
+  nearest(x, y, hint = 0) {
+    const N = this.count;
+    let best = hint, bestD = Infinity;
+    const span = 40;
+    for (let k = -span; k <= span; k++) {
+      const i = (((hint + k) % N) + N) % N;
+      const p = this.points[i];
       const d = (p[0] - x) * (p[0] - x) + (p[1] - y) * (p[1] - y);
       if (d < bestD) { bestD = d; best = i; }
     }
-    // If the hint was stale (a respawn, a big jump), fall back to a full scan.
-    if (bestD > TRACK_HALF_WIDTH * TRACK_HALF_WIDTH * 4) {
-      for (let i = 0; i < TRACK_SAMPLES; i += 1) {
-        const p = pts[i];
+    // If the local window is far off (teleport / first frame), fall back to a full scan.
+    if (bestD > 120 * 120) {
+      for (let i = 0; i < N; i++) {
+        const p = this.points[i];
         const d = (p[0] - x) * (p[0] - x) + (p[1] - y) * (p[1] - y);
         if (d < bestD) { bestD = d; best = i; }
       }
@@ -93,15 +84,14 @@ export function createTrack() {
     return { index: best, dist: Math.sqrt(bestD) };
   }
 
-  /** Sharpest bend within `ahead` samples of `index` (0 = straight, larger = tighter). */
-  function maxCurveAhead(index, ahead) {
-    let m = 0;
-    for (let k = 0; k < ahead; k += 1) {
-      const c = curve[(index + k) % TRACK_SAMPLES];
-      if (c > m) m = c;
-    }
-    return m;
+  // Point + tangent a number of samples ahead of `index` (wraps around).
+  ahead(index, steps) {
+    const i = (((index + steps) % this.count) + this.count) % this.count;
+    return { x: this.points[i][0], y: this.points[i][1], tx: this.tangents[i][0], ty: this.tangents[i][1], index: i };
   }
 
-  return { pts, heading, curve, length, at, nearest, maxCurveAhead, samples: TRACK_SAMPLES, halfWidth: TRACK_HALF_WIDTH };
+  // Signed distance of a sample index from the start line, in samples.
+  progressOf(index) {
+    return index;
+  }
 }

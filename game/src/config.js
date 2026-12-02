@@ -1,71 +1,73 @@
-// Every tuning number, colour and the track shape in one place.
-// The world is a 2600x1700 sunset circuit; the renderer shows a camera-sized
-// window of it, so no rule below depends on the screen size.
+// Ember Rush GP — game configuration (written fresh in this session).
+// A top-down sunset circuit racer: 3 laps, 4 cars, boost pads, oil slicks, drift.
 
-export const WORLD = { width: 2600, height: 1700 };
+export const WORLD = { w: 1600, h: 1000 };
 
-/** The simulation's fixed step, in seconds: 60 updates a second whatever the display's rate. */
-export const STEP = 1 / 60;
-
-/** Laps in one race. */
-export const LAPS = 3;
-
-/** The circuit's centreline, as control points a closed Catmull-Rom spline runs through. */
+// Closed circuit control points (clockwise). The spline is sampled from these.
 export const TRACK_POINTS = [
-  [400, 1300], [700, 1520], [1300, 1540], [1900, 1460],
-  [2250, 1200], [2280, 800], [2050, 500], [1600, 380],
-  [1100, 430], [700, 350], [380, 600], [330, 950],
+  [320, 280], [620, 190], [980, 200], [1280, 280],
+  [1400, 480], [1330, 720], [1080, 830], [760, 800],
+  [520, 860], [260, 780], [190, 540], [230, 360],
 ];
 
-/** Half the road's width, in world pixels. */
-export const TRACK_HALF_WIDTH = 100;
-
-/** How many samples the spline is cut into (lap progress is measured in samples). */
-export const TRACK_SAMPLES = 800;
-
-export const CAR = {
-  width: 46,
-  length: 78,
-  accel: 560,
-  brake: 980,
-  reverseMax: 140,
-  maxSpeed: 640,
-  offTrackMax: 250,
-  turnRate: 2.7,
-  grip: 6.0,
-  driftGrip: 2.6,
+export const TRACK = {
+  samplesPerSegment: 64, // 12 segments -> 768 samples around the loop
+  halfWidth: 58,         // drivable half-width in world units
+  kerbWidth: 10,
+  checkpoints: 8,        // sectors a car must pass in order for a lap to count
+  boostPads: [0.18, 0.45, 0.72], // fractions around the loop
+  oilSlicks: [0.30, 0.58, 0.88], // fractions around the loop
 };
 
-/** The four racers: the player first, then three rivals. */
+export const RACE = {
+  laps: 3,
+  countdownStep: 0.8, // seconds per 3-2-1-GO beat
+  finishTimeout: 45,  // seconds after the winner finishes before the race auto-ends
+};
+
+export const PHYSICS = {
+  maxSpeed: 540,        // player top speed, world units / second
+  accel: 430,           // forward acceleration
+  brake: 720,           // braking deceleration
+  reverseMax: 170,      // top reverse speed
+  turnRate: 3.1,        // rad / second at full steer and speed
+  grip: 9.0,            // lateral velocity decay / second (normal)
+  driftGrip: 3.2,       // lateral decay while drifting (Space held or hard steer)
+  offTrackDrag: 260,    // extra decel / second when on the grass
+  offTrackMax: 300,     // speed cap on the grass
+  boostMultiplier: 1.55,
+  boostDuration: 1.1,   // seconds of boost from a pad
+  boostMeterMax: 100,   // Shift boost uses the meter
+  boostMeterDrain: 55,  // meter per second while Shift-boosting
+  boostMeterRegen: 9,   // meter per second when not boosting
+  oilSpinDuration: 0.7, // seconds of lost steering on an oil slick
+  carRadius: 17,        // collision circle radius
+  collideBounce: 0.55,  // velocity kept after a car-car hit
+};
+
+// The four racers. The player is index 0.
 export const RACERS = [
-  { name: 'YOU', color: '#ff7a1a', dark: '#c85a08', number: '7' },
-  { name: 'NOVA', color: '#22d3ee', dark: '#0e7490', number: '12' },
-  { name: 'VEX', color: '#c084fc', dark: '#7e22ce', number: '33' },
-  { name: 'PIXI', color: '#a3e635', dark: '#4d7c0f', number: '88' },
+  { name: 'YOU',  number: 7,  color: '#ff7a1a', dark: '#c85a08', isPlayer: true,  skill: 1.0,  maxSpeed: 540 },
+  { name: 'NOVA', number: 12, color: '#2f7bff', dark: '#1c55c4', isPlayer: false, skill: 0.985, maxSpeed: 532 },
+  { name: 'VEX',  number: 33, color: '#ff3b30', dark: '#c41f18', isPlayer: false, skill: 0.97,  maxSpeed: 524 },
+  { name: 'PIXI', number: 88, color: '#a259ff', dark: '#7a34d6', isPlayer: false, skill: 0.955, maxSpeed: 516 },
 ];
 
-/** Boost pads sit on straights; oil slicks sit just past corners. Sample indices. */
-export const BOOST_PADS = [90, 330, 560];
-export const OIL_SLICKS = [210, 470, 690];
+export const CANVAS = { w: 1280, h: 720 };
 
+// Sunset palette for the scene.
 export const PALETTE = {
-  backdrop: '#1a1025',
-  grassA: '#2f6b2f',
-  grassB: '#2d682d',
-  grassDark: '#265826',
-  asphalt: '#3b3f4a',
-  asphaltEdge: '#e8e4d8',
-  line: '#f5f1e6',
-  sand: '#c9a86a',
-  sky: '#ff9a5c',
-  panel: 'rgba(16, 12, 28, 0.88)',
-  text: '#fdf6ec',
-  muted: '#c9b8a3',
-  gold: '#f2c94c',
-  red: '#e5534b',
+  grassA: '#3f7a3a',
+  grassB: '#356b31',
+  asphalt: '#3a3a42',
+  asphaltEdge: '#565660',
+  kerbRed: '#d8443c',
+  kerbWhite: '#f2ede2',
+  line: '#e8e4d8',
+  boost: '#27e0ff',
+  oil: '#14101c',
+  hudBg: 'rgba(12, 14, 24, 0.72)',
+  hudText: '#ffffff',
+  hudDim: '#b9c0d4',
+  accent: '#ffb02e',
 };
-
-export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-
-/** Where the best race time is kept between visits (this browser only). */
-export const BEST_KEY = 'ember-rush-gp.best';
